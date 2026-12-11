@@ -1,0 +1,65 @@
+name: Build APK Jimpitan RT
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Extract project ZIP
+        run: |
+          mkdir -p project
+          unzip -o *.zip -d project
+      - name: Find Gradle project
+        run: |
+          BUILD_DIR=$(find project -type f \( -name settings.gradle.kts -o -name settings.gradle \) -printf '%h\n' | head -n 1)
+          if [ -z "$BUILD_DIR" ]; then
+            echo "Gradle settings file not found"
+            find project -maxdepth 5 -type f
+            exit 1
+          fi
+          echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+          echo "Found Gradle project at $BUILD_DIR"
+      - name: Align JVM target
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ['BUILD_DIR'])
+          for p in root.glob('build.gradle*'):
+              s = p.read_text()
+              s = s.replace('VERSION_1_8', 'VERSION_17').replace('"1.8"', '"17"').replace("'1.8'", "'17'")
+              p.write_text(s)
+          PY
+          cat > "$BUILD_DIR/force-jvm.gradle" <<'EOF'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+                  sourceCompatibility = '17'
+                  targetCompatibility = '17'
+              }
+          }
+          EOF
+      - name: Build APK
+        run: |
+          cd "$BUILD_DIR"
+          gradle -I force-jvm.gradle assembleDebug --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jimpitan-RT02-APK
+          path: project/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
